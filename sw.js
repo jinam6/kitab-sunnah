@@ -1,6 +1,7 @@
-const SHELL = 'kitab-shell-v3';
+const SHELL = 'kitab-shell-v4';
 const DB_CACHE = 'kitab-db-v2';
-const KEEP = [SHELL, DB_CACHE];
+const TTS_CACHE = 'kitab-tts-v1';
+const KEEP = [SHELL, DB_CACHE, TTS_CACHE];
 const SHELL_FILES = [
   './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './vendor/index.mjs', './vendor/sqlite3-bundler-friendly-CKJF5XEn.mjs',
@@ -53,6 +54,18 @@ self.addEventListener('fetch', e => {
   }
 
   if (url.pathname.endsWith('sw.js')) return;
+
+  if (url.pathname.includes('/tts/')) {
+    e.respondWith((async () => {
+      const cache = await caches.open(TTS_CACHE);
+      const hit = await cache.match(e.request, {ignoreSearch: true});
+      if (hit) return hit;
+      const res = await fetch(e.request);
+      if (res.ok) cache.put(e.request, res.clone());
+      return res;
+    })());
+    return;
+  }
 
   e.respondWith((async () => {
     const cache = await caches.open(SHELL);
