@@ -240,7 +240,7 @@ async function renderHome() {
           <div class="count">${hadithCount(b.hadith_count)}</div>
         </a>`).join('')}
     </div>
-    <p class="footer-note">النص المعروض غير مشكول. زر الاستماع ينطق نسخة مشكولة من الحديث عبر محرك النطق في هاتفك.</p>
+    <p class="footer-note">النص المعروض غير مشكول. زر الاستماع ينطق نسخة مشكولة من الحديث بصوت يعمل داخل التطبيق بلا إنترنت.</p>
   `;
   document.getElementById('search-form').addEventListener('submit', e => {
     e.preventDefault();
@@ -367,6 +367,14 @@ async function renderCredits() {
       </ul>
       <p>نصوص الأحاديث نفسها تراث في الملك العام. أما الشروح فحقوقها لأصحابها، وقد نُقلت من النسخة الرقمية المذكورة أعلاه.</p>
       <p>قاعدة البيانات المشتقة (الشروح المطابقة للأحاديث) متاحة هي أيضًا تحت رخصة ODbL 1.0، عملًا بشرط المشاركة بالمثل في الرخصة.</p>
+      <h2>الصوت</h2>
+      <ul>
+        <li>محرك النطق داخل التطبيق: <strong>Piper</strong> (رخصة MIT) مع <strong>onnxruntime-web</strong> (رخصة MIT) و<strong>espeak-ng</strong> للتحويل الصوتي (رخصة GPL-3.0).
+          <div class="src">https://github.com/OHF-Voice/piper1-gpl</div></li>
+        <li>الصوت العربي: نموذج <strong>ar_JO-kareem-medium</strong> من أصوات Piper العربية (صوت واحد، 22.05 ك.هرتز).
+          <div class="src">https://huggingface.co/rhasspy/piper-voices</div></li>
+      </ul>
+      <p>الصوت يُركَّب داخل الهاتف عند الطلب، ولا يُرسل أي نص إلى أي خدمة خارجية.</p>
       <h2>الشروح المستخدمة</h2>
       <ul>
         ${books.filter(b => b.sharh_count).map(b => `<li>${escapeHtml(b.name_ar)}: ${escapeHtml(b.sharh_name)} — ${b.sharh_count.toLocaleString('en-US')} من ${b.hadith_count.toLocaleString('en-US')}</li>`).join('')}
