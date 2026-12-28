@@ -314,11 +314,13 @@ async function renderHadith(seg) {
       <div class="actions">
         <button class="btn primary" id="listen">استماع</button>
         <button class="btn" id="sharh">الشرح${h.sharh ? '' : ' (غير متوفر)'}</button>
+        <button class="btn" id="takhrij">التخريج</button>
         <a class="btn" href="${sunnahUrl}" target="_blank" rel="noopener">على sunnah.com</a>
       </div>
     </article>`;
   document.getElementById('listen').addEventListener('click', () => openListen(h));
   document.getElementById('sharh').addEventListener('click', () => openSharh(h, book));
+  document.getElementById('takhrij').addEventListener('click', () => openTakhrij(h, book));
 }
 
 async function renderSearch(seg, params) {
@@ -369,6 +371,20 @@ async function renderCredits() {
       <ul>
         ${books.filter(b => b.sharh_count).map(b => `<li>${escapeHtml(b.name_ar)}: ${escapeHtml(b.sharh_name)} — ${b.sharh_count.toLocaleString('en-US')} من ${b.hadith_count.toLocaleString('en-US')}</li>`).join('')}
         ${books.filter(b => !b.sharh_count).map(b => `<li>${escapeHtml(b.name_ar)}: لا يوجد شرح متاح لهذا الكتاب في النسخة المرفقة</li>`).join('')}
+      </ul>
+      <h2>مراجع التخريج</h2>
+      <p>هذه أعمال يعتمد عليها أهل التخريج، وهي مذكورة هنا كمراجع لا كنصوص مضمَّنة في التطبيق:</p>
+      <ul class="refs">
+        <li>نصب الراية — الزيلعي</li>
+        <li>الدراية — ابن حجر</li>
+        <li>التلخيص الحبير — ابن حجر</li>
+        <li>إرواء الغليل — الألباني</li>
+        <li>المغني عن حمل الأسفار — العراقي</li>
+        <li>نتائج الأفكار — ابن حجر</li>
+        <li>مناهل الصفا — السيوطي</li>
+        <li>تحفة الأشراف — المزي</li>
+        <li>صحيح الجامع الصغير وضعيف الجامع — الألباني</li>
+        <li>دراسات في علم تخريج الحديث — رستم</li>
       </ul>
       <h2>ملاحظات</h2>
       <ul>
@@ -535,6 +551,59 @@ async function shareApp() {
   } catch (e) {
     toast(url);
   }
+}
+
+/* ---------- takhrij ---------- */
+
+const GRADER = {
+  albani: 'الألباني', tirmidhi: 'الترمذي', arnaout: 'شعيب الأرناؤوط',
+  husayn_asad: 'حسين أسد', darussalam: 'دار السلام', shuaib: 'شعيب الأرناؤوط',
+};
+
+function linkedRow(id) {
+  return one('select h.id, h.number, h.kitab_title, b.name_ar from hadiths h join books b on b.id = h.book where h.id = ?', [id]);
+}
+
+function linkLine(id, score) {
+  const r = linkedRow(id);
+  if (!r) return '';
+  const pct = score && score < 1 ? ` <span class="score">${Math.round(score * 100)}%</span>` : '';
+  return `<a class="tak-row" href="#/h/${encodeURIComponent(r.id)}">
+      <span class="tak-book">${escapeHtml(r.name_ar)}</span>
+      <span class="tak-num">${r.number}</span>
+      <span class="tak-kitab">${escapeHtml(r.kitab_title || '')}</span>${pct}
+    </a>`;
+}
+
+function openTakhrij(h, book) {
+  let links = {};
+  try { links = JSON.parse(h.links || '{}'); } catch (e) { links = {}; }
+  let gradings = [];
+  try { gradings = JSON.parse(h.gradings || '[]'); } catch (e) { gradings = []; }
+
+  const same = Object.entries(links.same || {}).filter(([id]) => id !== h.id);
+  const shahid = (links.shahid || []).filter(id => id !== h.id);
+
+  const hukm = gradings.length
+    ? `<ul class="hukm-list">${gradings.map(g => {
+        const who = GRADER[g.by] || escapeHtml(g.by || '');
+        return `<li><span class="hukm-who">${who}</span> <span class="hukm-text">${escapeHtml(g.text || '')}</span></li>`;
+      }).join('')}</ul>`
+    : `<p class="empty">لا يتوفر حكم منشور لهذا الحديث في النسخة المرفقة.${
+        (h.book === 'bukhari' || h.book === 'muslim') ? ' والحديث من ' + escapeHtml(book.name_ar) + '.' : ''}</p>`;
+
+  openSheet('التخريج', `
+    <div class="tak">
+      ${links.agreed_upon ? '<p class="badge-agreed">متفق عليه: رواه البخاري ومسلم</p>' : ''}
+      <h3 class="tak-h">أين ورد هذا الحديث في الكتب التسعة</h3>
+      ${same.length ? `<div class="tak-list">${same.map(([id, sc]) => linkLine(id, sc)).join('')}</div>`
+                    : '<p class="empty">لا توجد إحالات إلى هذا الحديث في الكتب الأخرى داخل النسخة المرفقة.</p>'}
+      ${shahid.length ? `<h3 class="tak-h">شواهد</h3><div class="tak-list">${shahid.map(id => linkLine(id, null)).join('')}</div>` : ''}
+      <h3 class="tak-h">حكم الحديث</h3>
+      ${hukm}
+      <div class="sharh-src">الروابط والأحكام من open-hadith-data (بياناتها تحت CC BY 4.0). الأحكام منقولة منسوبة إلى أصحابها، ولا تُنشأ آليًا.</div>
+    </div>
+  `);
 }
 
 /* ---------- sheet ---------- */

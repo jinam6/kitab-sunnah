@@ -157,3 +157,24 @@ mark{background:#f3e6bf; color:inherit; padding:0 2px; border-radius:3px}
 .back{display:inline-block; margin-bottom:12px; font-size:14px; color:var(--muted)}
 
 .hon{font-size:.78em; color:#5f665c; white-space:nowrap}
+
+.tak-h{font-size:15px; margin:18px 0 8px; color:var(--green)}
+.tak-list{display:grid; gap:6px}
+.tak-row{
+  display:flex; align-items:baseline; gap:8px; padding:9px 12px;
+  border:1px solid var(--line); border-radius:10px; background:#faf7ef; font-size:15px;
+}
+.tak-book{font-weight:600}
+.tak-num{color:var(--gold); font-size:13px}
+.tak-kitab{color:var(--muted); font-size:13px; flex:1}
+.score{font-size:12px; color:var(--muted)}
+.badge-agreed{
+  display:inline-block; margin:0 0 6px; padding:4px 12px; border-radius:999px;
+  background:var(--green-soft); color:var(--green); font-size:13px;
+}
+.hukm-list{list-style:none; padding:0; margin:0}
+.hukm-list li{padding:8px 0; border-bottom:1px solid var(--line)}
+.hukm-list li:last-child{border-bottom:0}
+.hukm-who{color:var(--muted); font-size:14px; margin-inline-end:8px}
+.hukm-text{font-weight:600}
+.refs li{font-size:14px; color:var(--ink)}
