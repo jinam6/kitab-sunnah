@@ -1,5 +1,6 @@
-const SHELL = 'kitab-shell-v1';
-const DB_CACHE = 'kitab-db-v1';
+const SHELL = 'kitab-shell-v2';
+const DB_CACHE = 'kitab-db-v2';
+const KEEP = [SHELL, DB_CACHE];
 const SHELL_FILES = [
   './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './vendor/index.mjs', './vendor/sqlite3-bundler-friendly-CKJF5XEn.mjs',
@@ -8,11 +9,21 @@ const SHELL_FILES = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(SHELL).then(c => c.addAll(SHELL_FILES)).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    const c = await caches.open(SHELL);
+    for (const f of SHELL_FILES) {
+      const res = await fetch(new Request(f, {cache: 'reload'}));
+      if (res.ok) await c.put(f, res);
+    }
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', e => {
-  e.waitUntil(self.clients.claim());
+  e.waitUntil((async () => {
+    for (const n of await caches.keys()) if (!KEEP.includes(n)) await caches.delete(n);
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener('message', e => {
@@ -41,16 +52,21 @@ self.addEventListener('fetch', e => {
     return;
   }
 
+  if (url.pathname.endsWith('sw.js')) return;
+
   e.respondWith((async () => {
     const cache = await caches.open(SHELL);
     const hit = await cache.match(e.request, { ignoreSearch: true });
-    if (hit) return hit;
+    if (hit) {
+      fetch(e.request).then(res => { if (res.ok) cache.put(e.request, res.clone()); }).catch(()=>{});
+      return hit;
+    }
     try {
       const res = await fetch(e.request);
       if (res.ok) cache.put(e.request, res.clone());
       return res;
     } catch (err) {
-      return hit || Response.error();
+      return Response.error();
     }
   })());
 });
