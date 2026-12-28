@@ -1,0 +1,144 @@
+:root{
+  --bg:#f6f2e9;
+  --card:#fffdf7;
+  --ink:#1f2420;
+  --muted:#6b7168;
+  --line:#e2dbc9;
+  --green:#0f3d2e;
+  --green-soft:#e7efe9;
+  --gold:#a8843f;
+  --shadow:0 1px 2px rgba(31,36,32,.06), 0 8px 24px rgba(31,36,32,.05);
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--ink);
+  font-family:"Segoe UI","Noto Kufi Arabic","Tahoma",system-ui,sans-serif;
+  font-size:16px; line-height:1.7;
+  -webkit-text-size-adjust:100%;
+}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit}
+
+.topbar{
+  position:sticky; top:0; z-index:20;
+  display:flex; align-items:center; justify-content:space-between;
+  gap:12px; padding:14px 18px;
+  background:rgba(246,242,233,.92); backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--line);
+}
+.brand{font-weight:700; font-size:20px; color:var(--green); letter-spacing:.2px}
+.topbar-link{font-size:14px; color:var(--muted)}
+
+main{max-width:760px; margin:0 auto; padding:18px 16px 96px}
+
+.loading{display:flex; flex-direction:column; align-items:center; gap:14px; padding:80px 0; color:var(--muted)}
+.spinner{width:26px;height:26px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--green);animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+h1{font-size:24px; margin:6px 0 4px; color:var(--green)}
+h2{font-size:18px; margin:0}
+.sub{color:var(--muted); font-size:14px; margin:0 0 18px}
+
+.searchbar{display:flex; gap:8px; margin:0 0 22px}
+.searchbar input{
+  flex:1; padding:13px 15px; border:1px solid var(--line); border-radius:12px;
+  background:var(--card); font-size:16px; color:var(--ink);
+}
+.searchbar input:focus{outline:2px solid var(--green-soft); border-color:var(--green)}
+.searchbar button{
+  padding:0 20px; border-radius:12px; border:0; background:var(--green); color:#fff; font-weight:600;
+}
+
+.books{display:grid; gap:10px}
+.book-card{
+  display:flex; align-items:center; justify-content:space-between; gap:14px;
+  padding:16px 18px; background:var(--card); border:1px solid var(--line);
+  border-radius:14px; box-shadow:var(--shadow);
+}
+.book-card .ar{font-size:18px; font-weight:600}
+.book-card .meta{font-size:13px; color:var(--muted); margin-top:2px}
+.book-card .count{font-size:13px; color:var(--green); white-space:nowrap}
+.badge{
+  display:inline-block; font-size:11px; padding:2px 8px; border-radius:999px;
+  background:var(--green-soft); color:var(--green); margin-inline-start:6px;
+}
+.badge.warn{background:#f6ece1; color:#8a5a1f}
+
+.chapter-list{display:grid; gap:8px}
+.chapter{
+  display:flex; justify-content:space-between; gap:12px; align-items:baseline;
+  padding:13px 16px; background:var(--card); border:1px solid var(--line); border-radius:12px;
+}
+.chapter .n{color:var(--gold); font-size:13px; min-width:34px}
+.chapter .t{flex:1}
+.chapter .c{color:var(--muted); font-size:13px}
+
+.hadith{
+  display:block;
+  background:var(--card); border:1px solid var(--line); border-radius:16px;
+  padding:18px; box-shadow:var(--shadow); margin-bottom:14px;
+}
+.hadith .kicker{font-size:13px; color:var(--muted); margin-bottom:8px}
+.hadith .matn{
+  font-family:"Noto Naskh Arabic","Traditional Arabic","Amiri",serif;
+  font-size:21px; line-height:2.05; margin:6px 0 16px;
+}
+.hadith .refs{display:flex; flex-wrap:wrap; gap:8px; font-size:13px; color:var(--muted)}
+.pill{border:1px solid var(--line); border-radius:999px; padding:3px 10px; background:#faf7ef}
+.actions{display:flex; flex-wrap:wrap; gap:8px; margin-top:14px}
+.btn{
+  display:inline-flex; align-items:center; gap:7px;
+  padding:9px 16px; border-radius:11px; border:1px solid var(--line);
+  background:#faf7ef; font-size:14px; cursor:pointer;
+}
+.btn.primary{background:var(--green); color:#fff; border-color:var(--green)}
+.btn:disabled{opacity:.45; cursor:default}
+
+.results{display:grid; gap:10px}
+.result{
+  padding:14px 16px; background:var(--card); border:1px solid var(--line); border-radius:13px;
+}
+.result .where{font-size:13px; color:var(--muted); margin-bottom:6px}
+.result .snippet{
+  font-family:"Noto Naskh Arabic","Traditional Arabic","Amiri",serif;
+  font-size:18px; line-height:1.95;
+}
+mark{background:#f3e6bf; color:inherit; padding:0 2px; border-radius:3px}
+.empty{padding:34px 10px; text-align:center; color:var(--muted)}
+.count-line{font-size:13px; color:var(--muted); margin:0 0 14px}
+
+.sheet{position:fixed; inset:0; background:rgba(20,24,21,.42); display:flex; align-items:flex-end; z-index:40}
+.sheet[hidden]{display:none}
+.sheet-card{
+  background:var(--card); width:100%; max-height:86vh; overflow:auto;
+  border-radius:18px 18px 0 0; padding:18px 18px 26px;
+  animation:rise .18s ease-out;
+}
+@keyframes rise{from{transform:translateY(14px); opacity:.6}to{transform:none; opacity:1}}
+@media(min-width:760px){ .sheet{align-items:center; justify-content:center} .sheet-card{max-width:720px; border-radius:18px} }
+.sheet-head{display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px}
+.sheet-body{font-size:16px}
+.icon-btn{background:none;border:0;font-size:18px;color:var(--muted);cursor:pointer}
+.sharh-text{
+  font-family:"Noto Naskh Arabic","Traditional Arabic","Amiri",serif;
+  font-size:19px; line-height:2.05; white-space:pre-wrap;
+}
+.sharh-src{margin-top:16px; padding-top:12px; border-top:1px solid var(--line); font-size:13px; color:var(--muted)}
+
+.listen-row{display:flex; align-items:center; gap:12px; margin:14px 0}
+.listen-row input[type=range]{flex:1; accent-color:var(--green)}
+.listen-now{
+  font-family:"Noto Naskh Arabic","Traditional Arabic","Amiri",serif;
+  font-size:18px; line-height:1.9; background:#faf7ef; border:1px solid var(--line);
+  border-radius:12px; padding:12px 14px; min-height:70px;
+}
+.note{font-size:13px; color:var(--muted); line-height:1.7; margin-top:12px}
+.credits p{margin:0 0 12px}
+.credits ul{padding-inline-start:20px; margin:0 0 14px}
+.credits li{margin-bottom:6px; font-size:15px}
+.credits .src{font-size:13px; color:var(--muted); word-break:break-all}
+.footer-note{margin-top:26px; padding-top:14px; border-top:1px solid var(--line); font-size:12px; color:var(--muted)}
+.back{display:inline-block; margin-bottom:12px; font-size:14px; color:var(--muted)}
+
+.hon{font-size:.78em; color:#5f665c; white-space:nowrap}
