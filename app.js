@@ -399,22 +399,75 @@ async function renderCredits() {
 /* ---------- listen ---------- */
 
 const TTS_PREF = { rate: 0.82, pitch: 0.9 };
-let ttsState = { playing: false, queue: [], index: 0, utter: null };
+const TTS_VOICE_KEY = 'tts-voice';
+const TTS_ERR_TEXT = {
+  'not-allowed': 'المتصفح منع تشغيل الصوت. اضغط «قراءة» مرة أخرى واسمح بالصوت.',
+  'language-unavailable': 'محرك النطق في جهازك لا يملك صوتًا عربيًا مثبتًا.',
+  'voice-unavailable': 'الصوت المختار لم يعد متاحًا على الجهاز. اختر صوتًا آخر من القائمة.',
+  'audio-busy': 'محرك النطق مشغول الآن. أغلق أي تطبيق آخر يستخدم الصوت وحاول مرة أخرى.',
+  'audio-hardware': 'تعذّر الوصول إلى مخرج الصوت في الجهاز.',
+  'network': 'تعذّر تحميل الصوت من الشبكة. تأكد من الاتصال أو ثبّت صوتًا عربيًا داخل الجهاز.',
+  'synthesis-unavailable': 'محرك النطق غير متاح في هذا المتصفح.',
+  'synthesis-failed': 'فشل محرك النطق في قراءة النص.',
+  'text-too-long': 'النص أطول من أن يقرأه المحرك مرة واحدة.',
+  'invalid-argument': 'النص غير صالح للقراءة.',
+};
+
+let ttsState = { playing: false, queue: [], index: 0, utter: null, timer: null, ui: null };
+let listenRedraw = null;
+
+function speechSupported() {
+  return typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+}
+
+function allVoices() {
+  if (!speechSupported()) return [];
+  try { return speechSynthesis.getVoices() || []; } catch (e) { return []; }
+}
 
 function arabicVoices() {
-  const all = speechSynthesis.getVoices ? speechSynthesis.getVoices() : [];
-  return all.filter(v => /^ar/i.test(v.lang));
+  return allVoices().filter(v => /^ar/i.test(v.lang || ''));
+}
+
+/* Android reports the voice list asynchronously: getVoices() can be empty for
+   the first moment after load. Wait for it instead of declaring "no voice". */
+function voicesWhenReady(timeout) {
+  return new Promise(resolve => {
+    if (!speechSupported() || arabicVoices().length) return resolve(arabicVoices());
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      document.removeEventListener('tts-voices', onChange);
+      resolve(arabicVoices());
+    };
+    const onChange = () => { if (arabicVoices().length) finish(); };
+    document.addEventListener('tts-voices', onChange);
+    setTimeout(finish, timeout || 2500);
+  });
+}
+
+if (speechSupported() && typeof speechSynthesis.addEventListener === 'function') {
+  speechSynthesis.addEventListener('voiceschanged', () => {
+    document.dispatchEvent(new Event('tts-voices'));
+    if (listenRedraw && !ttsState.playing) listenRedraw();
+  });
 }
 
 function pickVoice() {
   const ar = arabicVoices();
   if (!ar.length) return null;
+  const saved = localStorage.getItem(TTS_VOICE_KEY);
+  if (saved) {
+    const hit = ar.find(v => v.voiceURI === saved);
+    if (hit) return hit;
+  }
   const male = /maged|naayf|shakir|male|رجل/i;
   const rank = v => {
-    let s = 0;
-    if (/ar-(EG|SA)/i.test(v.lang)) s += 10;
-    if (male.test(v.name)) s += 5;
-    if (/ar/i.test(v.lang)) s += 1;
+    let s = 1;
+    if (/ar-(EG|SA)/i.test(v.lang || '')) s += 10;
+    if (male.test(v.name || '')) s += 5;
+    if (v.localService) s += 2;
     return s;
   };
   return ar.slice().sort((a, b) => rank(b) - rank(a))[0];
@@ -428,75 +481,194 @@ function sentences(text) {
     .filter(Boolean);
 }
 
+function clearTtsTimer() {
+  if (ttsState.timer) { clearTimeout(ttsState.timer); ttsState.timer = null; }
+}
+
 function stopSpeech() {
   ttsState.playing = false;
   ttsState.queue = [];
   ttsState.index = 0;
+  clearTtsTimer();
   try { speechSynthesis.cancel(); } catch (e) {}
 }
 
-function speakNext(ui) {
+/* stop and show why, instead of swallowing the failure */
+function ttsFail(message) {
+  clearTtsTimer();
+  ttsState.playing = false;
+  try { speechSynthesis.cancel(); } catch (e) {}
+  const ui = ttsState.ui;
+  if (ui && ui.status) {
+    ui.status.className = 'note tts-warn-text';
+    ui.status.textContent = message;
+  }
+  if (ui && ui.play) ui.play.textContent = 'إعادة المحاولة';
+}
+
+function speakNext() {
   if (!ttsState.playing) return;
+  const ui = ttsState.ui;
   if (ttsState.index >= ttsState.queue.length) {
     ttsState.playing = false;
-    if (ui) { ui.status.textContent = 'انتهى الحديث.'; ui.play.textContent = 'إعادة'; }
+    clearTtsTimer();
+    if (ui) {
+      if (ui.status) { ui.status.className = 'note'; ui.status.textContent = 'انتهى الحديث.'; }
+      if (ui.play) ui.play.textContent = 'إعادة';
+    }
     return;
   }
   const chunk = ttsState.queue[ttsState.index];
-  if (ui) ui.now.textContent = chunk;
-  const u = new SpeechSynthesisUtterance(chunk);
+  if (ui && ui.now) ui.now.textContent = chunk;
+
+  if (!speechSupported()) return ttsFail('هذا المتصفح لا يدعم النطق الصوتي. افتح التطبيق في كروم على أندرويد.');
   const v = pickVoice();
-  if (v) u.voice = v;
-  u.lang = v ? v.lang : 'ar-EG';
+  if (!v) return ttsFail('لا يوجد صوت عربي مثبَّت على هذا الجهاز، فلا يمكن تشغيل القراءة.');
+
+  const u = new SpeechSynthesisUtterance(chunk);
+  u.voice = v;
+  u.lang = v.lang;
   u.rate = Number(localStorage.getItem('tts-rate') || TTS_PREF.rate);
   u.pitch = TTS_PREF.pitch;
-  u.onend = () => { ttsState.index += 1; speakNext(ui); };
-  u.onerror = () => { ttsState.index += 1; speakNext(ui); };
+  let started = false;
+  u.onstart = () => { started = true; clearTtsTimer(); };
+  u.onend = () => { clearTtsTimer(); ttsState.index += 1; speakNext(); };
+  u.onerror = e => {
+    clearTtsTimer();
+    const code = (e && e.error) || 'synthesis-failed';
+    if ((code === 'interrupted' || code === 'canceled') && !ttsState.playing) return;
+    const hint = TTS_ERR_TEXT[code];
+    ttsFail('توقف النطق: ' + (hint || ('خطأ من محرك النطق (' + code + ').')));
+  };
   ttsState.utter = u;
-  speechSynthesis.speak(u);
+  clearTtsTimer();
+  ttsState.timer = setTimeout(() => {
+    if (!started && ttsState.playing) {
+      ttsFail('محرك النطق لم يبدأ القراءة. تأكد أن صوتًا عربيًا مثبتًا وأن صوت الهاتف غير مكتوم، ثم اضغط «إعادة المحاولة».');
+    }
+  }, 3000);
+  try {
+    speechSynthesis.speak(u);
+  } catch (err) {
+    ttsFail('تعذّر تشغيل النطق: ' + err.message);
+  }
 }
 
 function openListen(h) {
   const source = (h.text_tts && h.text_tts.trim()) ? h.text_tts : h.text;
   const chunks = sentences(spoken(source));
-  const hasAr = arabicVoices().length > 0;
-  const v = pickVoice();
-  openSheet('استماع', `
-    <div class="listen-now" id="now">${withHonorifics(escapeHtml(chunks[0] || ''))}</div>
-    <div class="listen-row">
-      <button class="btn primary" id="play">قراءة</button>
-      <button class="btn" id="stop">إيقاف</button>
-    </div>
-    <div class="listen-row">
-      <span style="font-size:13px;color:var(--muted)">السرعة</span>
-      <input id="rate" type="range" min="0.6" max="1.2" step="0.02" value="${Number(localStorage.getItem('tts-rate') || TTS_PREF.rate)}">
-      <span id="rate-val" style="font-size:13px;color:var(--muted)">${Number(localStorage.getItem('tts-rate') || TTS_PREF.rate).toFixed(2)}×</span>
-    </div>
-    <p class="note" id="status">${hasAr ? `الصوت: ${escapeHtml(v ? v.name : 'صوت عربي')} — من محرك النطق في جهازك.` : 'لا يوجد صوت عربي مثبَّت على هذا الجهاز.'}</p>
-    <p class="note">${(h.text_tts && h.text_tts.trim()) ? 'يُقرأ الحديث بنصه المشكول ليخرج النطق صحيحًا، والمعروض على الشاشة بلا تشكيل.' : 'لا يتوفر نص مشكول لهذا الحديث، فيُقرأ النص كما هو.'}</p>
-    <p class="note">التطبيق لا يحمل تسجيلات صوتية؛ الصوت من محرك النطق في هاتفك، وجودته تختلف من جهاز لآخر. لو أردت صوتًا أوضح، ثبّت صوتًا عربيًا عالي الجودة من إعدادات النطق في أندرويد (الإعدادات ← إمكانية الوصول ← تحويل النص إلى كلام).</p>
-  `);
-  const ui = {
-    now: document.getElementById('now'),
-    play: document.getElementById('play'),
-    status: document.getElementById('status'),
+  const sourceNote = (h.text_tts && h.text_tts.trim())
+    ? 'يُقرأ الحديث بنصه المشكول ليخرج النطق صحيحًا، والمعروض على الشاشة بلا تشكيل.'
+    : 'لا يتوفر نص مشكول لهذا الحديث، فيُقرأ النص كما هو.';
+  const rateNow = Number(localStorage.getItem('tts-rate') || TTS_PREF.rate);
+
+  const draw = () => {
+    const supported = speechSupported();
+    const ar = arabicVoices();
+    const v = pickVoice();
+    let body = '';
+
+    if (!supported) {
+      body = `
+        <div class="tts-warn">
+          <strong>هذا المتصفح لا يدعم النطق الصوتي.</strong>
+          <p>افتح التطبيق في كروم على أندرويد، أو استخدم زر «على sunnah.com» للاستماع من الموقع.</p>
+        </div>`;
+    } else if (!ar.length) {
+      body = `
+        <div class="tts-warn">
+          <strong>لا يوجد صوت عربي على هذا الجهاز، ولذلك لا يخرج صوت من زر الاستماع.</strong>
+          <p>التطبيق يقرأ بمحرك النطق الموجود في هاتفك، ولا يحمل تسجيلات صوتية. لإضافة صوت عربي في أندرويد:</p>
+          <ol>
+            <li>الإعدادات ← إدارة عامة (أو النظام) ← اللغة والإدخال ← تحويل النص إلى كلام.</li>
+            <li>اختر محرك النطق (Google عادةً) ← تثبيت بيانات الصوت ← العربية، ثم نزّلها.</li>
+            <li>ارجع إلى التطبيق واضغط «إعادة الفحص».</li>
+          </ol>
+          <p>لو لم تجد «Speech Services by Google» على الجهاز فثبّتها من متجر Play. وعلى سامسونج: الإعدادات ← إمكانية الوصول ← تحويل النص إلى كلام.</p>
+          <button class="btn" id="recheck">إعادة الفحص</button>
+        </div>`;
+    } else {
+      const opts = ar.map(x => `<option value="${escapeHtml(x.voiceURI)}"${v && x.voiceURI === v.voiceURI ? ' selected' : ''}>${escapeHtml(x.name)} — ${escapeHtml(x.lang)}</option>`).join('');
+      body = `
+        <div class="listen-now" id="now">${withHonorifics(escapeHtml(chunks[0] || ''))}</div>
+        <div class="listen-row">
+          <button class="btn primary" id="play">قراءة</button>
+          <button class="btn" id="stop">إيقاف</button>
+        </div>
+        ${ar.length > 1 ? `<div class="listen-row">
+          <span class="listen-label">الصوت</span>
+          <select id="voice-sel" class="voice-sel">${opts}</select>
+        </div>` : ''}
+        <div class="listen-row">
+          <span class="listen-label">السرعة</span>
+          <input id="rate" type="range" min="0.6" max="1.2" step="0.02" value="${rateNow}">
+          <span id="rate-val" class="listen-label">${rateNow.toFixed(2)}×</span>
+        </div>
+        <p class="note" id="status">الصوت: ${escapeHtml(v ? v.name : 'صوت عربي')} — من محرك النطق في جهازك.</p>
+        <p class="note">${sourceNote}</p>
+        <p class="note">${ar.length > 1
+          ? 'جودة الصوت تختلف من جهاز لآخر. اختر صوتًا آخر من قائمة «الصوت» لو أردت نبرة مختلفة.'
+          : 'جودة الصوت تختلف من جهاز لآخر. لو أردت نبرة مختلفة، ثبّت صوتًا عربيًا آخر من إعدادات النطق في أندرويد وسيظهر هنا للاختيار.'}</p>`;
+    }
+
+    const host = document.getElementById('listen-body');
+    if (!host) return;
+    host.innerHTML = body;
+
+    const playBtn = document.getElementById('play');
+    const statusEl = document.getElementById('status');
+    ttsState.ui = { now: document.getElementById('now'), play: playBtn, status: statusEl };
+
+    const recheck = document.getElementById('recheck');
+    if (recheck) recheck.onclick = async () => {
+      recheck.disabled = true;
+      recheck.textContent = 'جارٍ الفحص…';
+      await voicesWhenReady(3000);
+      draw();
+    };
+
+    if (playBtn) playBtn.onclick = () => {
+      stopSpeech();
+      if (!arabicVoices().length) { draw(); return; }
+      ttsState.playing = true;
+      ttsState.queue = chunks;
+      ttsState.index = 0;
+      if (statusEl) { statusEl.className = 'note'; statusEl.textContent = 'جارٍ القراءة…'; }
+      playBtn.textContent = 'إعادة من البداية';
+      speakNext();
+    };
+
+    const stopBtn = document.getElementById('stop');
+    if (stopBtn) stopBtn.onclick = () => {
+      stopSpeech();
+      if (playBtn) playBtn.textContent = 'قراءة';
+      if (statusEl) { statusEl.className = 'note'; statusEl.textContent = 'توقف.'; }
+    };
+
+    const sel = document.getElementById('voice-sel');
+    if (sel) sel.onchange = () => {
+      localStorage.setItem(TTS_VOICE_KEY, sel.value);
+      const chosen = arabicVoices().find(x => x.voiceURI === sel.value);
+      if (statusEl && chosen) {
+        statusEl.className = 'note';
+        statusEl.textContent = 'الصوت: ' + chosen.name + ' — من محرك النطق في جهازك.';
+      }
+    };
+
+    const rate = document.getElementById('rate');
+    if (rate) rate.oninput = () => {
+      localStorage.setItem('tts-rate', rate.value);
+      document.getElementById('rate-val').textContent = Number(rate.value).toFixed(2) + '×';
+    };
   };
-  document.getElementById('play').addEventListener('click', () => {
-    stopSpeech();
-    ttsState = { playing: true, queue: chunks, index: 0, utter: null };
-    ui.play.textContent = 'إيقاف مؤقت';
-    speakNext(ui);
-  });
-  document.getElementById('stop').addEventListener('click', () => {
-    stopSpeech();
-    ui.play.textContent = 'قراءة';
-    ui.status.textContent = 'توقف.';
-  });
-  const rate = document.getElementById('rate');
-  rate.addEventListener('input', () => {
-    localStorage.setItem('tts-rate', rate.value);
-    document.getElementById('rate-val').textContent = Number(rate.value).toFixed(2) + '×';
-  });
+
+  listenRedraw = draw;
+  openSheet('استماع', '<div id="listen-body"></div>');
+  draw();
+  /* voices may still be arriving on the first open after load */
+  if (speechSupported() && !arabicVoices().length) {
+    voicesWhenReady(3000).then(() => { if (listenRedraw === draw && !ttsState.playing) draw(); });
+  }
 }
 
 /* ---------- sharh ---------- */
@@ -619,6 +791,7 @@ function openSheet(title, html) {
 
 function closeSheet() {
   document.getElementById('sheet').hidden = true;
+  listenRedraw = null;
   stopSpeech();
 }
 

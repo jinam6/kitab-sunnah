@@ -1,4 +1,4 @@
-const SHELL = 'kitab-shell-v2';
+const SHELL = 'kitab-shell-v3';
 const DB_CACHE = 'kitab-db-v2';
 const KEEP = [SHELL, DB_CACHE];
 const SHELL_FILES = [

@@ -178,3 +178,14 @@ mark{background:#f3e6bf; color:inherit; padding:0 2px; border-radius:3px}
 .hukm-who{color:var(--muted); font-size:14px; margin-inline-end:8px}
 .hukm-text{font-weight:600}
 .refs li{font-size:14px; color:var(--ink)}
+
+/* listen: voice problems are shown, never swallowed */
+.tts-warn{border:1px solid #e6d9b8; background:#fdf7e8; border-radius:12px; padding:14px; margin:6px 0 4px; font-size:14px; line-height:1.9}
+.tts-warn strong{display:block; margin-bottom:6px; color:#8a6d1f}
+.tts-warn p{margin:8px 0}
+.tts-warn ol{margin:8px 18px; padding:0}
+.tts-warn li{margin:4px 0}
+.tts-warn .btn{margin-top:10px}
+.listen-label{font-size:13px; color:var(--muted); white-space:nowrap}
+.voice-sel{flex:1; min-width:0; font:inherit; font-size:14px; padding:8px 10px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:inherit}
+.note.tts-warn-text{color:#8a3b1f}
