@@ -595,14 +595,14 @@ function openListen(h) {
           <button class="btn primary" id="play">قراءة</button>
           <button class="btn" id="stop">إيقاف</button>
         </div>
-        ${ar.length > 1 ? `<div class="listen-row">
+        ${ar.length > 1 ? `<div class="listen-row voice-row">
           <span class="listen-label">الصوت</span>
           <select id="voice-sel" class="voice-sel">${opts}</select>
         </div>` : ''}
         <div class="listen-row">
           <span class="listen-label">السرعة</span>
           <input id="rate" type="range" min="0.6" max="1.2" step="0.02" value="${rateNow}">
-          <span id="rate-val" class="listen-label">${rateNow.toFixed(2)}×</span>
+          <span id="rate-val" class="listen-label" dir="ltr">${rateNow.toFixed(2)}×</span>
         </div>
         <p class="note" id="status">الصوت: ${escapeHtml(v ? v.name : 'صوت عربي')} — من محرك النطق في جهازك.</p>
         <p class="note">${sourceNote}</p>

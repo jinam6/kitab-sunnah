@@ -189,3 +189,5 @@ mark{background:#f3e6bf; color:inherit; padding:0 2px; border-radius:3px}
 .listen-label{font-size:13px; color:var(--muted); white-space:nowrap}
 .voice-sel{flex:1; min-width:0; font:inherit; font-size:14px; padding:8px 10px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:inherit}
 .note.tts-warn-text{color:#8a3b1f}
+.listen-row.voice-row{flex-direction:column; align-items:stretch; gap:6px; margin-bottom:6px}
+.listen-row.voice-row .voice-sel{width:100%}
