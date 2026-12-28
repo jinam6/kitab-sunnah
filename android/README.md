@@ -37,7 +37,8 @@ sh android/build_apk.sh
 The script compiles the resources with `aapt2`, links the manifest with the
 whole web app as assets, compiles the Java with `javac` (`-encoding UTF-8` —
 the sources contain Arabic string literals), dexes with `d8`, zipaligns, creates
-`android/debug.keystore` on first run, and signs with `apksigner`
+the committed `android/debug.keystore` (it only generates a key if that file is
+missing), and signs with `apksigner`
 (v2 + v3; v1 is off, which is fine for minSdk 24).
 
 Output: `android/kitab-sunnah.apk` (~136 MB, 33 entries, ~155 MB uncompressed).
@@ -62,7 +63,13 @@ unzip -l android/kitab-sunnah.apk | grep -E 'classes.dex|assets/www/index.html'
   talks plain HTTP to 127.0.0.1.
 - `largeHeap="true"` is set: the 60 MB database and the 63 MB voice model are
   both decompressed inside the WebView.
-- Never commit the APK, `build/`, `res/` or `debug.keystore`; `.gitignore` here
-  covers them.
+- **`debug.keystore` is committed in this folder and must be reused.** It is the
+  key that signed the APK already on the user's phone (cert SHA-256
+  `76:50:4C:EA:65:95:E6:A4:94:66:82:85:E8:6F:97:8B:4F:91:51:95:59:61:5A:3F:DE:22:45:43:DB:88:1C:2A`).
+  `build_apk.sh` signs with it whenever it is present. If a different key signs
+  a new APK, Android refuses to install it over the copy already on the phone
+  ("app not installed") with no explanation, and the fix is to restore this
+  file, not to ask the user to reinstall. A debug key is not a secret.
+- Never commit the APK, `build/` or `res/`; `.gitignore` here covers them.
 - The wrapper is **not** device-tested in this environment (no emulator, no
   adb). Structural checks pass; the first real run happens on a phone.
