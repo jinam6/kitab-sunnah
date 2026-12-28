@@ -495,6 +495,48 @@ function openSharh(h, book) {
   openSheet('الشرح', body);
 }
 
+/* ---------- share ---------- */
+
+function appUrl() {
+  return location.origin + location.pathname;
+}
+
+function toast(message) {
+  let el = document.querySelector('.toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'toast';
+    document.body.appendChild(el);
+  }
+  el.textContent = message;
+  requestAnimationFrame(() => el.classList.add('show'));
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+async function shareApp() {
+  const url = appUrl();
+  const data = {
+    title: 'كتب السنة',
+    text: 'كتب السنة: الكتب التسعة مع البحث والاستماع والشرح',
+    url,
+  };
+  if (navigator.share) {
+    try {
+      await navigator.share(data);
+      return;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;   // he closed the sheet, nothing to do
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    toast('تم نسخ رابط التطبيق');
+  } catch (e) {
+    toast(url);
+  }
+}
+
 /* ---------- sheet ---------- */
 
 function openSheet(title, html) {
@@ -543,6 +585,7 @@ route(['credits'], renderCredits);
 
 window.addEventListener('hashchange', () => { closeSheet(); if (db) render(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+document.getElementById('share').addEventListener('click', shareApp);
 
 (async () => {
   try {

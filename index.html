@@ -13,7 +13,15 @@
 <body>
 <header class="topbar">
   <a class="brand" href="#/">كتب السنة</a>
-  <a class="topbar-link" href="#/credits">حول التطبيق</a>
+  <div class="topbar-actions">
+    <button class="share-btn" id="share" aria-label="مشاركة التطبيق" title="مشاركة التطبيق">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+        <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M5 13v5.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+      </svg>
+    </button>
+    <a class="topbar-link" href="#/credits">حول التطبيق</a>
+  </div>
 </header>
 
 <main id="view" aria-live="polite">
