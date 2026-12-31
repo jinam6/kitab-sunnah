@@ -122,20 +122,6 @@ function normalizeWithMap(s) {
   return { norm: out.trim(), map };
 }
 
-function snippetFor(text, needle) {
-  const { norm, map } = normalizeWithMap(text);
-  const at = norm.indexOf(needle);
-  if (at < 0) return withHonorifics(escapeHtml(text.slice(0, 220))) + '…';
-  const startOrig = map[at];
-  const endOrig = map[Math.min(at + needle.length - 1, map.length - 1)] + 1;
-  const from = Math.max(0, startOrig - 70);
-  const to = Math.min(text.length, endOrig + 110);
-  const before = withHonorifics(escapeHtml(text.slice(from, startOrig)));
-  const hit = withHonorifics(escapeHtml(text.slice(startOrig, endOrig)));
-  const after = withHonorifics(escapeHtml(text.slice(endOrig, to)));
-  return (from > 0 ? '…' : '') + before + '<mark>' + hit + '</mark>' + after + (to < text.length ? '…' : '');
-}
-
 const HON = {
   '\uFD40': 'رحمه الله', '\uFD41': 'رضي الله عنه', '\uFD42': 'رضي الله عنها',
   '\uFD43': 'رضي الله عنهم', '\uFD44': 'رضي الله عنهما', '\uFD45': 'رضي الله عنهما',
@@ -173,25 +159,233 @@ function ftsQuery(raw) {
   const parts = norm.split(' ').filter(Boolean);
   if (!parts.length) return null;
   const escaped = parts.map(p => p.replace(/"/g, ''));
-  return { norm, match: '"' + escaped.join(' ') + '"', prefix: escaped[escaped.length - 1] + '*' };
+  return { norm, parts: escaped, match: '"' + escaped.join(' ') + '"' };
 }
 
-function search(raw, limit = 40) {
-  const q = ftsQuery(raw);
-  if (!q) return { total: 0, items: [], q: null };
-  let total = one('select count(*) c from hadiths_fts where hadiths_fts match ?', [q.match]).c;
-  let match = q.match;
-  if (!total) {
-    // fall back to prefix match on the last word, so typing part of a word still finds it
-    const prefixMatch = q.match.slice(0, -1) + q.prefix + '"';
-    total = one('select count(*) c from hadiths_fts where hadiths_fts match ?', [prefixMatch]).c;
-    if (total) match = prefixMatch;
+/* the exact phrase first, then all the words, then the last word as a prefix */
+function matchCandidates(q) {
+  const out = [q.match];
+  const quoted = q.parts.map(p => '"' + p + '"');
+  if (q.parts.length > 1) out.push(quoted.join(' AND '));
+  out.push(quoted.slice(0, -1).concat('"' + q.parts[q.parts.length - 1] + '"*').join(' AND '));
+  return out.filter((v, i, a) => a.indexOf(v) === i);
+}
+
+const SCOPE_KEY = 'search-scope';
+const SORT_KEY = 'search-sort';
+const RESULTS_LIMIT = 50;
+
+function currentScope() {
+  const v = localStorage.getItem(SCOPE_KEY);
+  return v || 'all';
+}
+function setScope(id) { localStorage.setItem(SCOPE_KEY, id || 'all'); }
+function currentSort() { return localStorage.getItem(SORT_KEY) === 'book' ? 'book' : 'rel'; }
+function setSort(v) { localStorage.setItem(SORT_KEY, v === 'book' ? 'book' : 'rel'); }
+
+let booksCache = null;
+function bookList() {
+  if (!booksCache) {
+    booksCache = rows('select id, name_ar, author, hadith_count, order_n from books order by order_n');
   }
+  return booksCache;
+}
+function scopeLabel(id) {
+  if (!id || id === 'all') return 'كل الكتب';
+  const b = bookList().find(x => x.id === id);
+  return b ? b.name_ar : 'كل الكتب';
+}
+
+function search(raw, opts = {}) {
+  const q = ftsQuery(raw);
+  const book = opts.book && opts.book !== 'all' ? opts.book : null;
+  const sort = opts.sort === 'book' ? 'book' : 'rel';
+  if (!q) return { total: 0, items: [], q: null, match: null, book, sort };
+  const where = `from hadiths_fts f join hadiths h on h.rowid = f.rowid join books b on b.id = h.book
+                 where hadiths_fts match ?${book ? ' and h.book = ?' : ''}`;
+  const scopeBind = book ? [book] : [];
+  let match = null;
+  let total = 0;
+  for (const m of matchCandidates(q)) {
+    const c = one(`select count(*) c ${where}`, [m, ...scopeBind]).c;
+    if (c) { match = m; total = c; break; }
+  }
+  if (!match) return { total: 0, items: [], q, match: null, book, sort };
+  const order = sort === 'book' ? 'order by b.order_n, h.number' : 'order by rank, b.order_n, h.number';
   const items = rows(
-    `select h.id, h.book, h.number, h.kitab_title, h.bab_title, h.text
-       from hadiths_fts f join hadiths h on h.rowid = f.rowid
-      where hadiths_fts match ? order by rank limit ?`, [match, limit]);
-  return { total, items, q };
+    `select h.id, h.book, h.number, h.kitab_title, b.name_ar, h.text
+       ${where} ${order} limit ?`, [match, ...scopeBind, opts.limit || RESULTS_LIMIT]);
+  return { total, items, q, match, book, sort };
+}
+
+/* ---------- highlighting ----------
+   The index and the display text are normalised (no harakat, alef/ya/ta-marbuta
+   variants collapsed), so a match has to be found on the normalised copy and then
+   mapped back to the original characters. */
+
+function wordRanges(norm, words, allowPrefixLast) {
+  const ranges = [];
+  words.forEach((w, wi) => {
+    if (!w) return;
+    const prefixOk = allowPrefixLast && wi === words.length - 1;
+    let from = 0;
+    while (ranges.length < 120) {
+      const at = norm.indexOf(w, from);
+      if (at < 0) break;
+      const beforeOk = at === 0 || norm[at - 1] === ' ';
+      const end = at + w.length;
+      const afterOk = end === norm.length || norm[end] === ' ';
+      if (beforeOk && (afterOk || prefixOk)) ranges.push([at, end]);
+      from = at + w.length;
+    }
+  });
+  return ranges;
+}
+
+function mergeRanges(ranges) {
+  const out = [];
+  for (const r of ranges.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
+    const last = out[out.length - 1];
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+    else out.push([r[0], r[1]]);
+  }
+  return out;
+}
+
+function toOriginal(ranges, map) {
+  return mergeRanges(ranges
+    .map(([a, b]) => [map[a], map[Math.min(b - 1, map.length - 1)] + 1])
+    .filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && b > a));
+}
+
+/* wrap every occurrence of the searched words in <mark>, keeping the original text */
+function highlightText(text, words) {
+  if (!words || !words.length) return withHonorifics(escapeHtml(text));
+  const { norm, map } = normalizeWithMap(text);
+  if (!norm) return withHonorifics(escapeHtml(text));
+  const orig = toOriginal(wordRanges(norm, words, true), map);
+  if (!orig.length) return withHonorifics(escapeHtml(text));
+  let out = '';
+  let pos = 0;
+  for (const [s, e] of orig) {
+    if (s < pos) continue;
+    out += withHonorifics(escapeHtml(text.slice(pos, s))) + '<mark>' + withHonorifics(escapeHtml(text.slice(s, e))) + '</mark>';
+    pos = e;
+  }
+  return out + withHonorifics(escapeHtml(text.slice(pos)));
+}
+
+function snippetFor(text, words) {
+  const { norm, map } = normalizeWithMap(text);
+  const ranges = mergeRanges(wordRanges(norm, words || [], true));
+  if (!ranges.length) {
+    const head = text.slice(0, 220);
+    return withHonorifics(escapeHtml(head)) + (text.length > 220 ? '…' : '');
+  }
+  const hitOrig = map[ranges[0][0]];
+  const from = Math.max(0, hitOrig - 90);
+  const to = Math.min(text.length, hitOrig + 260);
+  const slice = text.slice(from, to);
+  const local = mergeRanges(ranges
+    .map(([a, b]) => [map[a] - from, map[Math.min(b - 1, map.length - 1)] + 1 - from])
+    .filter(([s, e]) => e > 0 && s < slice.length)
+    .map(([s, e]) => [Math.max(0, s), Math.min(slice.length, e)]));
+  let out = '';
+  let pos = 0;
+  for (const [s, e] of local) {
+    out += withHonorifics(escapeHtml(slice.slice(pos, s))) + '<mark>' + withHonorifics(escapeHtml(slice.slice(s, e))) + '</mark>';
+    pos = e;
+  }
+  out += withHonorifics(escapeHtml(slice.slice(pos)));
+  return (from > 0 ? '…' : '') + out + (to < text.length ? '…' : '');
+}
+
+/* ---------- search bar: the book picker lives beside the field ---------- */
+
+const SCOPE_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">'
+  + '<path d="M4.5 5.5A1.5 1.5 0 0 1 6 4h4.2v16H6a1.5 1.5 0 0 1-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>'
+  + '<path d="M10.2 4H18a1.5 1.5 0 0 1 1.5 1.5v13A1.5 1.5 0 0 1 18 20h-7.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>'
+  + '<path d="M13 8.6h3.6M13 12h3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+
+function searchBar(q, scope) {
+  const on = scope && scope !== 'all';
+  return `
+    <form class="searchbar" id="search-form">
+      <button type="button" class="scope-btn${on ? ' on' : ''}" id="scope-btn" aria-label="اختيار الكتاب" title="اختيار الكتاب">${SCOPE_ICON}</button>
+      <input id="q" type="search" placeholder="ابحث بكلمة أو جملة" autocomplete="off" value="${escapeHtml(q || '')}">
+      <button type="submit">بحث</button>
+    </form>
+    ${on ? `<div class="scope-line">تبحث في <strong>${escapeHtml(scopeLabel(scope))}</strong>
+      <button type="button" class="scope-clear" id="scope-clear" aria-label="إلغاء التحديد" title="إلغاء التحديد">✕</button></div>` : ''}`;
+}
+
+function goSearch(q, scope, sort) {
+  const parts = ['q=' + encodeURIComponent(q)];
+  if (scope && scope !== 'all') parts.push('b=' + encodeURIComponent(scope));
+  if (sort === 'book') parts.push('s=book');
+  const h = '#/search?' + parts.join('&');
+  if (location.hash === h) render();
+  else location.hash = h;
+}
+
+function openScopeSheet(scope, onPick) {
+  const list = bookList();
+  const total = list.reduce((a, b) => a + b.hadith_count, 0);
+  const now = scope || 'all';
+  const row = (id, name, sub, count) => `
+    <button type="button" class="scope-opt${now === id ? ' sel' : ''}" data-id="${id}">
+      <span class="so-main">
+        <span class="so-name">${escapeHtml(name)}</span>
+        ${sub ? `<span class="so-sub">${escapeHtml(sub)}</span>` : ''}
+      </span>
+      <span class="so-count">${hadithCount(count)}</span>
+      <span class="so-check" aria-hidden="true">${now === id ? '✓' : ''}</span>
+    </button>`;
+  openSheet('البحث في', `
+    <p class="note" style="margin-top:0">اختر الكتاب الذي تريد البحث فيه، أو ابحث في الكتب التسعة كلها.</p>
+    <div class="scope-list">
+      ${row('all', 'كل الكتب', 'الكتب التسعة', total)}
+      ${list.map(b => row(b.id, b.name_ar, b.author, b.hadith_count)).join('')}
+    </div>`);
+  document.querySelectorAll('.scope-opt').forEach(el => {
+    el.onclick = () => {
+      const id = el.dataset.id;
+      setScope(id);
+      closeSheet();
+      onPick(id);
+    };
+  });
+}
+
+function wireSearchBar(q, scope, onPick) {
+  const form = document.getElementById('search-form');
+  if (form) {
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      const v = document.getElementById('q').value.trim();
+      if (!v) { location.hash = '#/'; return; }
+      goSearch(v, scope, currentSort());
+    });
+  }
+  const btn = document.getElementById('scope-btn');
+  if (btn) btn.onclick = () => openScopeSheet(scope, id => {
+    if (onPick) onPick(id);
+    else {
+      const v = (document.getElementById('q') || {}).value || '';
+      if (v.trim()) goSearch(v.trim(), id, currentSort());
+      else render();
+    }
+  });
+  const clear = document.getElementById('scope-clear');
+  if (clear) clear.onclick = () => {
+    setScope('all');
+    if (onPick) onPick('all');
+    else {
+      const v = (document.getElementById('q') || {}).value || '';
+      if (v.trim()) goSearch(v.trim(), 'all', currentSort());
+      else render();
+    }
+  };
 }
 
 /* ---------- routing ---------- */
@@ -220,16 +414,14 @@ async function render() {
 /* ---------- views ---------- */
 
 async function renderHome() {
-  const books = rows('select id, name_ar, author, hadith_count, sharh_count, sharh_name from books order by order_n');
+  const list = bookList();
+  const scope = currentScope();
   view().innerHTML = `
     <h1>الكتب التسعة</h1>
-    <p class="sub">${hadithCount(books.reduce((a, b) => a + b.hadith_count, 0))} · بحث في النص كله</p>
-    <form class="searchbar" id="search-form">
-      <input id="q" type="search" placeholder="ابحث بكلمة أو جملة في الكتب التسعة" autocomplete="off">
-      <button type="submit">بحث</button>
-    </form>
+    <p class="sub">${hadithCount(list.reduce((a, b) => a + b.hadith_count, 0))} · بحث في النص كله</p>
+    ${searchBar('', scope)}
     <div class="books">
-      ${books.map(b => `
+      ${list.map(b => `
         <a class="book-card" href="#/book/${b.id}">
           <div>
             <div class="ar">${escapeHtml(b.name_ar)}
@@ -242,11 +434,7 @@ async function renderHome() {
     </div>
     <p class="footer-note">النص المعروض غير مشكول. زر الاستماع ينطق نسخة مشكولة من الحديث بصوت يعمل داخل التطبيق بلا إنترنت.</p>
   `;
-  document.getElementById('search-form').addEventListener('submit', e => {
-    e.preventDefault();
-    const q = document.getElementById('q').value.trim();
-    if (q) location.hash = '#/search?q=' + encodeURIComponent(q);
-  });
+  wireSearchBar('', scope, () => render());
 }
 
 async function renderBook(seg) {
@@ -294,8 +482,10 @@ async function renderChapter(seg, params) {
   `;
 }
 
-async function renderHadith(seg) {
+async function renderHadith(seg, params) {
   const id = seg[1];
+  const q = (params && params.get('q')) || '';
+  const words = q ? ((ftsQuery(q) || {}).parts || []) : [];
   const h = one('select * from hadiths where id = ?', [id]);
   if (!h) { view().innerHTML = '<p class="empty">لم يُعثر على الحديث.</p>'; return; }
   const book = one('select * from books where id = ?', [h.book]);
@@ -305,7 +495,7 @@ async function renderHadith(seg) {
     <a class="back" href="#/book/${h.book}/${h.kitab_n ?? 0}">← ${escapeHtml(book.name_ar)}</a>
     <article class="hadith">
       <div class="kicker">${escapeHtml(book.name_ar)} · الحديث ${h.number}${h.kitab_title ? ' · ' + escapeHtml(h.kitab_title) : ''}${h.bab_title ? ' · ' + escapeHtml(h.bab_title) : ''}</div>
-      <div class="matn" id="matn">${withHonorifics(escapeHtml(h.text))}</div>
+      <div class="matn" id="matn">${words.length ? highlightText(h.text, words) : withHonorifics(escapeHtml(h.text))}</div>
       <div class="refs">
         <span class="pill">${escapeHtml(book.name_ar)} ${h.number}</span>
         ${h.page ? `<span class="pill">الموضع: ${escapeHtml(h.page)}</span>` : ''}
@@ -325,29 +515,40 @@ async function renderHadith(seg) {
 
 async function renderSearch(seg, params) {
   const q = params.get('q') || '';
-  const res = search(q);
-  const needle = res.q ? res.q.norm : '';
+  const scope = params.get('b') || currentScope();
+  const sort = params.get('s') === 'book' ? 'book' : currentSort();
+  const res = search(q, { book: scope, sort });
+  const words = res.q ? res.q.parts : [];
+  const scopeNote = (scope && scope !== 'all') ? ` في ${escapeHtml(scopeLabel(scope))}` : '';
+  const countLine = !q ? 'اكتب كلمة للبحث'
+    : res.total ? `${hadithCount(res.total)} فيه «${escapeHtml(q)}»${scopeNote}`
+    : `لا نتائج${scopeNote} لـ«${escapeHtml(q)}»`;
+  const sortRow = res.total > 1 ? `
+    <div class="sort-row">
+      <span class="sort-label">الترتيب</span>
+      <button type="button" class="chip${sort === 'rel' ? ' on' : ''}" data-sort="rel">الأكثر صلة</button>
+      <button type="button" class="chip${sort === 'book' ? ' on' : ''}" data-sort="book">حسب الكتاب</button>
+    </div>` : '';
   view().innerHTML = `
-    <form class="searchbar" id="search-form">
-      <input id="q" type="search" value="${escapeHtml(q)}" autocomplete="off">
-      <button type="submit">بحث</button>
-    </form>
-    <p class="count-line">${res.total ? `${hadithCount(res.total)} فيه «${escapeHtml(q)}»` : 'لا نتائج'}</p>
-    ${res.total ? '' : '<p class="empty">لا يوجد حديث فيه هذه الكلمات. جرّب كلمة واحدة، أو صيغة أخرى للجملة.</p>'}
+    ${searchBar(q, scope)}
+    <p class="count-line">${countLine}</p>
+    ${sortRow}
+    ${res.total ? '' : (q ? '<p class="empty">لا يوجد حديث فيه هذه الكلمات. جرّب كلمة واحدة، أو صيغة أخرى للجملة.</p>' : '')}
     <div class="results">
-      ${res.items.map(h => {
-        const b = one('select name_ar from books where id = ?', [h.book]);
-        return `<a class="result" href="#/h/${encodeURIComponent(h.id)}">
-          <div class="where">${escapeHtml(b.name_ar)} · ${h.number}${h.kitab_title ? ' · ' + escapeHtml(h.kitab_title) : ''}</div>
-          <div class="snippet">${snippetFor(h.text, needle)}</div>
-        </a>`;
-      }).join('')}
+      ${res.items.map(h => `
+        <a class="result" href="#/h/${encodeURIComponent(h.id)}?q=${encodeURIComponent(q)}">
+          <div class="where">${escapeHtml(h.name_ar)} · ${h.number}${h.kitab_title ? ' · ' + escapeHtml(h.kitab_title) : ''}</div>
+          <div class="snippet">${snippetFor(h.text, words)}</div>
+        </a>`).join('')}
     </div>
-    ${res.total > res.items.length ? `<p class="footer-note">تُعرض أول ${res.items.length} نتيجة من ${res.total.toLocaleString('en-US')}.</p>` : ''}`;
-  document.getElementById('search-form').addEventListener('submit', e => {
-    e.preventDefault();
-    const v = document.getElementById('q').value.trim();
-    location.hash = v ? '#/search?q=' + encodeURIComponent(v) : '#/';
+    ${res.total > res.items.length ? `<p class="footer-note">تُعرض أول ${res.items.length} نتيجة من ${res.total.toLocaleString('en-US')}، مرتبة ${sort === 'book' ? 'حسب ترتيب الكتب' : 'حسب الأكثر صلة'}.</p>` : ''}`;
+  wireSearchBar(q, scope, id => goSearch(q, id, sort));
+  document.querySelectorAll('.sort-row .chip').forEach(el => {
+    el.onclick = () => {
+      const v = el.dataset.sort;
+      setSort(v);
+      goSearch(q, scope, v);
+    };
   });
 }
 
@@ -371,7 +572,9 @@ async function renderCredits() {
       <ul>
         <li>محرك النطق داخل التطبيق: <strong>Piper</strong> (رخصة MIT) مع <strong>onnxruntime-web</strong> (رخصة MIT) و<strong>espeak-ng</strong> للتحويل الصوتي (رخصة GPL-3.0).
           <div class="src">https://github.com/OHF-Voice/piper1-gpl</div></li>
-        <li>الصوت العربي: نموذج <strong>ar_JO-kareem-medium</strong> من أصوات Piper العربية (صوت واحد، 22.05 ك.هرتز).
+        <li>الصوت العربي الفصيح: نموذج <strong>ar_JO-clartts-medium</strong>، مدرَّب على تسجيلات قراءة بالعربية الفصحى (CLArTTS)، 22.05 ك.هرتز.
+          <div class="src">https://huggingface.co/rhasspy/piper-voices</div></li>
+        <li>الصوت البديل: نموذج <strong>ar_JO-kareem-medium</strong> من أصوات Piper العربية.
           <div class="src">https://huggingface.co/rhasspy/piper-voices</div></li>
       </ul>
       <p>الصوت يُركَّب داخل الهاتف عند الطلب، ولا يُرسل أي نص إلى أي خدمة خارجية.</p>
@@ -409,30 +612,51 @@ async function renderCredits() {
 const TTS = {
   dir: 'tts/',
   cache: 'kitab-tts-v1',
-  model: 'ar_JO-kareem-medium.onnx',
-  config: 'ar_JO-kareem-medium.onnx.json',
-  files: [
-    ['piper.js', 2168],
+  /* shared by both voices, downloaded once */
+  common: [
+    ['piper.js', 2428],
     ['piper_worker.js', 6107],
     ['piper_phonemize.js', 120714],
     ['piper_phonemize.wasm', 635212],
     ['piper_phonemize.data', 18077249],
     ['ort.min.js', 540716],
     ['ort-wasm-simd.wasm', 10595041],
-    ['ar_JO-kareem-medium.onnx', 63149190],
-    ['ar_JO-kareem-medium.onnx.json', 5024],
   ],
-  ready: false,
-  loading: null,
-  warm: null,
+  voices: {
+    /* trained on classical Arabic read speech: the formal pronunciation he asked for */
+    clartts: {
+      label: 'فصحى',
+      desc: 'قارئ للعربية الفصحى',
+      model: ['ar_JO-clartts-medium.onnx', 63221984],
+      config: ['ar_JO-clartts-medium.onnx.json', 6064],
+    },
+    kareem: {
+      label: 'صوت بديل',
+      desc: 'نبرة أهدأ وأبطأ',
+      model: ['ar_JO-kareem-medium.onnx', 63149190],
+      config: ['ar_JO-kareem-medium.onnx.json', 5024],
+    },
+  },
+  ready: new Set(),
+  loading: {},
+  warm: {},
   libLoaded: false,
 };
+const TTS_VOICE_KEY = 'tts-voice';
 const TTS_RATE_KEY = 'tts-rate';
 let audio = { ctx: null, sources: [], playing: false, cancelled: false };
 let listenRedraw = null;
 
-function ttsBytes() {
-  return TTS.files.reduce((n, f) => n + f[1], 0);
+function ttsVoice() {
+  const v = localStorage.getItem(TTS_VOICE_KEY);
+  return TTS.voices[v] ? v : 'clartts';
+}
+function ttsVoiceFiles(v) {
+  const d = TTS.voices[v];
+  return [d.model, d.config];
+}
+function ttsBytes(v) {
+  return TTS.common.concat(ttsVoiceFiles(v)).reduce((n, f) => n + f[1], 0);
 }
 function mb(n) {
   return (n / 1048576).toFixed(n < 10485760 ? 1 : 0);
@@ -446,14 +670,15 @@ function ttsLengthScale() {
   return Number((1 / ttsRate()).toFixed(3));
 }
 
-async function ttsPrepare(onProgress) {
-  if (TTS.ready) return;
-  if (TTS.loading) return TTS.loading;
-  TTS.loading = (async () => {
-    const total = ttsBytes();
+async function ttsPrepare(voice, onProgress) {
+  if (TTS.ready.has(voice)) return;
+  if (TTS.loading[voice]) return TTS.loading[voice];
+  TTS.loading[voice] = (async () => {
+    const files = TTS.common.concat(ttsVoiceFiles(voice));
+    const total = files.reduce((n, f) => n + f[1], 0);
     let done = 0;
     const cache = await caches.open(TTS.cache);
-    for (const [name, size] of TTS.files) {
+    for (const [name, size] of files) {
       const url = new URL(TTS.dir + name, document.baseURI).href;
       const hit = await cache.match(url);
       if (!hit) {
@@ -478,10 +703,10 @@ async function ttsPrepare(onProgress) {
       });
       TTS.libLoaded = true;
     }
-    TTS.ready = true;
+    TTS.ready.add(voice);
   })();
-  try { await TTS.loading; }
-  catch (e) { TTS.loading = null; throw e; }
+  try { await TTS.loading[voice]; }
+  catch (e) { TTS.loading[voice] = null; throw e; }
 }
 
 function sentences(text) {
@@ -534,7 +759,8 @@ async function decodeWav(blob) {
 }
 
 /* synthesise chunk by chunk and start playing as soon as the first is ready */
-async function speakChunks(chunks, ui) {
+async function speakChunks(chunks, ui, voice) {
+  const conf = TTS.voices[voice];
   audio.cancelled = false;
   audio.playing = true;
   audio.sources = [];
@@ -545,8 +771,8 @@ async function speakChunks(chunks, ui) {
       ? `جارٍ تحضير الصوت… ${i + 1} من ${chunks.length}`
       : 'جارٍ تحضير الصوت…';
     const out = await window.Piper.synth({
-      modelUrl: TTS.dir + TTS.model,
-      configUrl: TTS.dir + TTS.config,
+      modelUrl: TTS.dir + conf.model[0],
+      configUrl: TTS.dir + conf.config[0],
       text: chunks[i],
       lengthScale: ttsLengthScale(),
     });
@@ -574,21 +800,39 @@ async function speakChunks(chunks, ui) {
   }
 }
 
-function openListen(h) {
-  const source = (h.text_tts && h.text_tts.trim()) ? h.text_tts : h.text;
+/* what the voice is given: the fully vocalised copy when we have it, cleaned of
+   the characters the phonemiser trips over, so it reads in formal Arabic */
+function ttsText(h) {
   const vocalised = !!(h.text_tts && h.text_tts.trim());
-  const chunks = chunksFor(spoken(source), 200);
+  const raw = vocalised ? h.text_tts : h.text;
+  return spoken(raw)
+    .replace(/[\u200e\u200f\u202a-\u202e\u0640]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function openListen(h) {
+  const vocalised = !!(h.text_tts && h.text_tts.trim());
+  const chunks = chunksFor(ttsText(h), 200);
   const sourceNote = vocalised
-    ? 'يُقرأ الحديث بنصه المشكول ليخرج النطق صحيحًا، والمعروض على الشاشة بلا تشكيل.'
-    : 'لا يتوفر نص مشكول لهذا الحديث، فيُقرأ النص كما هو.';
-  const rateNow = ttsRate();
+    ? 'يُقرأ الحديث بنصه المشكول كاملًا، فيخرج النطق بالفصحى، والمعروض على الشاشة بلا تشكيل.'
+    : 'لا يتوفر لهذا الحديث نص مشكول، فيُقرأ النص كما هو، وقد يختلف النطق في بعض الحركات.';
+  let voice = ttsVoice();
 
   const draw = () => {
+    const rateNow = ttsRate();
     const body = `
       <div class="listen-now" id="now">${withHonorifics(escapeHtml(chunks[0] || ''))}</div>
       <div class="listen-row">
         <button class="btn primary" id="play">قراءة</button>
         <button class="btn" id="stop">إيقاف</button>
+      </div>
+      <div class="listen-row voice-row">
+        <span class="listen-label">الصوت</span>
+        <select id="voice-sel" class="voice-sel">
+          ${Object.entries(TTS.voices).map(([id, v]) =>
+            `<option value="${id}"${id === voice ? ' selected' : ''}>${escapeHtml(v.label)} — ${escapeHtml(v.desc)}</option>`).join('')}
+        </select>
       </div>
       <div class="listen-row">
         <span class="listen-label">السرعة</span>
@@ -597,7 +841,7 @@ function openListen(h) {
       </div>
       <p class="note" id="status">الصوت يعمل داخل التطبيق بلا إنترنت، ولا يحتاج محرك نطق في الهاتف.</p>
       <p class="note">${sourceNote}</p>
-      <p class="note">أول مرة تضغط «قراءة» ينزل ملف الصوت مرة واحدة (${mb(ttsBytes())} م.ب) ويُحفظ في التطبيق، وبعدها يعمل بلا إنترنت.</p>`;
+      <p class="note" id="dl-note">أول مرة تضغط «قراءة» ينزل ملف الصوت مرة واحدة (${mb(ttsBytes(voice))} م.ب) ويُحفظ في التطبيق، وبعدها يعمل بلا إنترنت.</p>`;
     const host = document.getElementById('listen-body');
     if (!host) return;
     host.innerHTML = body;
@@ -605,21 +849,23 @@ function openListen(h) {
     const playBtn = document.getElementById('play');
     const statusEl = document.getElementById('status');
     const stopBtn = document.getElementById('stop');
+    const voiceSel = document.getElementById('voice-sel');
+    const dlNote = document.getElementById('dl-note');
 
     if (playBtn) playBtn.onclick = async () => {
       stopSpeech();
       playBtn.disabled = true;
       try {
-        if (TTS.warm) await TTS.warm.catch(() => {});
-        if (!TTS.ready) {
+        if (TTS.warm[voice]) await TTS.warm[voice].catch(() => {});
+        if (!TTS.ready.has(voice)) {
           if (statusEl) { statusEl.className = 'note'; statusEl.textContent = 'جارٍ تجهيز الصوت…'; }
-          await ttsPrepare(p => {
-            if (statusEl) statusEl.textContent = `جارٍ تنزيل الصوت… ${Math.round(p * 100)}% (${mb(ttsBytes())} م.ب، مرة واحدة فقط)`;
+          await ttsPrepare(voice, p => {
+            if (statusEl) statusEl.textContent = `جارٍ تنزيل الصوت… ${Math.round(p * 100)}% (${mb(ttsBytes(voice))} م.ب، مرة واحدة فقط)`;
           });
         }
         if (statusEl) statusEl.textContent = 'جارٍ تحضير الصوت…';
         playBtn.textContent = 'إعادة من البداية';
-        await speakChunks(chunks, {status: statusEl, play: playBtn});
+        await speakChunks(chunks, {status: statusEl, play: playBtn}, voice);
       } catch (err) {
         stopSpeech();
         if (statusEl) {
@@ -639,6 +885,16 @@ function openListen(h) {
       if (statusEl) { statusEl.className = 'note'; statusEl.textContent = 'توقف.'; }
     };
 
+    if (voiceSel) voiceSel.onchange = () => {
+      voice = voiceSel.value;
+      localStorage.setItem(TTS_VOICE_KEY, voice);
+      stopSpeech();
+      if (playBtn) playBtn.textContent = 'قراءة';
+      if (dlNote) dlNote.textContent = `أول مرة تضغط «قراءة» ينزل ملف الصوت مرة واحدة (${mb(ttsBytes(voice))} م.ب) ويُحفظ في التطبيق، وبعدها يعمل بلا إنترنت.`;
+      if (statusEl) { statusEl.className = 'note'; statusEl.textContent = 'تم اختيار صوت آخر. اضغط «قراءة».'; }
+      warmVoice(voice);
+    };
+
     const rate = document.getElementById('rate');
     if (rate) rate.oninput = () => {
       localStorage.setItem(TTS_RATE_KEY, rate.value);
@@ -646,35 +902,39 @@ function openListen(h) {
     };
   };
 
-  listenRedraw = draw;
-  openSheet('استماع', '<div id="listen-body"></div>');
-  draw();
-
-  /* start fetching the voice as soon as the sheet opens, so play is quick */
   const statusOf = () => document.getElementById('status');
-  if (!TTS.warm) {
-    TTS.warm = (async () => {
-      const el = statusOf;
-      await ttsPrepare(p => {
-        const e = el();
-        if (e) { e.className = 'note'; e.textContent = 'جارٍ تنزيل الصوت… ' + Math.round(p * 100) + '% (' + mb(ttsBytes()) + ' م.ب، مرة واحدة فقط)'; }
+
+  function warmVoice(v) {
+    if (TTS.warm[v]) return;
+    TTS.warm[v] = (async () => {
+      await ttsPrepare(v, p => {
+        const e = statusOf();
+        if (e) { e.className = 'note'; e.textContent = 'جارٍ تنزيل الصوت… ' + Math.round(p * 100) + '% (' + mb(ttsBytes(v)) + ' م.ب، مرة واحدة فقط)'; }
       });
-      const e1 = el();
+      const e1 = statusOf();
       if (e1) e1.textContent = 'جارٍ تجهيز محرّك الصوت…';
+      const conf = TTS.voices[v];
       await window.Piper.synth({
-        modelUrl: TTS.dir + TTS.model,
-        configUrl: TTS.dir + TTS.config,
+        modelUrl: TTS.dir + conf.model[0],
+        configUrl: TTS.dir + conf.config[0],
         text: 'بسم الله الرحمن الرحيم',
         lengthScale: 1,
       });
-      const e2 = el();
+      const e2 = statusOf();
       if (e2 && !audio.playing) e2.textContent = 'الصوت جاهز. اضغط «قراءة».';
     })().catch(err => {
       const e = statusOf();
       if (e) { e.className = 'note tts-warn-text'; e.textContent = 'تعذّر تجهيز الصوت: ' + (err && err.message ? err.message : 'خطأ'); }
-      TTS.warm = null;
+      TTS.warm[v] = null;
     });
   }
+
+  listenRedraw = draw;
+  openSheet('استماع', '<div id="listen-body"></div>');
+  draw();
+
+  /* start fetching the chosen voice as soon as the sheet opens, so play is quick */
+  warmVoice(voice);
 }
 
 /* ---------- sharh ---------- */

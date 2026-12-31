@@ -65,6 +65,39 @@ h2{font-size:18px; margin:0}
   padding:0 20px; border-radius:12px; border:0; background:var(--green); color:#fff; font-weight:600;
 }
 
+.searchbar .scope-btn{
+  display:inline-flex; align-items:center; justify-content:center;
+  flex:0 0 46px; width:46px; padding:0; cursor:pointer;
+  border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--green);
+}
+.searchbar .scope-btn.on{background:var(--green-soft); border-color:#c9d9cd}
+.searchbar .scope-btn:active{background:var(--green-soft)}
+.scope-line{display:flex; align-items:center; gap:8px; margin:-12px 0 16px; font-size:13px; color:var(--muted)}
+.scope-line strong{color:var(--green); font-weight:600}
+.scope-clear{
+  border:1px solid var(--line); background:var(--card); border-radius:999px;
+  width:22px; height:22px; padding:0; font-size:12px; line-height:1; color:var(--muted); cursor:pointer;
+}
+.scope-list{display:grid; gap:6px; margin-top:10px}
+.scope-opt{
+  display:flex; align-items:center; gap:10px; width:100%; text-align:start;
+  padding:12px 14px; border:1px solid var(--line); border-radius:12px;
+  background:#faf7ef; cursor:pointer;
+}
+.scope-opt.sel{background:var(--green-soft); border-color:#c9d9cd}
+.so-main{display:flex; flex-direction:column; flex:1; min-width:0}
+.so-name{font-size:16px; font-weight:600}
+.so-sub{font-size:12px; color:var(--muted); margin-top:1px}
+.so-count{font-size:12px; color:var(--muted); white-space:nowrap}
+.so-check{width:18px; text-align:center; color:var(--green); font-weight:700}
+.sort-row{display:flex; align-items:center; gap:8px; margin:0 0 14px; flex-wrap:wrap}
+.sort-label{font-size:13px; color:var(--muted)}
+.chip{
+  border:1px solid var(--line); background:var(--card); border-radius:999px;
+  padding:5px 13px; font-size:13px; color:var(--muted); cursor:pointer;
+}
+.chip.on{background:var(--green); border-color:var(--green); color:#fff}
+
 .books{display:grid; gap:10px}
 .book-card{
   display:flex; align-items:center; justify-content:space-between; gap:14px;
@@ -119,7 +152,7 @@ h2{font-size:18px; margin:0}
   font-family:"Noto Naskh Arabic","Traditional Arabic","Amiri",serif;
   font-size:18px; line-height:1.95;
 }
-mark{background:#f3e6bf; color:inherit; padding:0 2px; border-radius:3px}
+mark{background:#f8d977; color:#1f2420; padding:0 3px; border-radius:4px; box-shadow:0 0 0 1px rgba(168,132,63,.18)}
 .empty{padding:34px 10px; text-align:center; color:var(--muted)}
 .count-line{font-size:13px; color:var(--muted); margin:0 0 14px}
 
